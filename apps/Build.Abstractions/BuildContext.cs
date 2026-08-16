@@ -88,6 +88,13 @@ namespace Build
 		/// </summary>
 		public MinVerVersion? Version { get; set; }
 
+		/// <summary>
+		/// Gets or sets whether the solution was compiled in this run.
+		/// When true, later test, pack, and publish steps can reuse outputs
+		/// without rebuilding project references.
+		/// </summary>
+		public bool SolutionBuilt { get; set; }
+
 		static (DirectoryPath, FilePath) GetRootPath(ICakeContext context, DirectoryPath path)
 		{
 			// Try and find the .git directory.

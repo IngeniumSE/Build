@@ -5,49 +5,98 @@
 namespace Build.Tasks
 {
 	using System.Collections.Generic;
+	using System.Linq;
+	using System.Threading.Tasks;
 
+	using Cake.Common.Diagnostics;
 	using Cake.Frosting;
 
 	/// <summary>
 	/// Performs a build of available projects.
+	/// Prefers a solution-level compile so MSBuild can parallelize independent
+	/// projects and build each project once. Per-project hooks still run:
+	/// all <see cref="IBuildHook.BeforeBuild"/> / <see cref="IAsyncBuildHook.BeforeBuildAsync"/>
+	/// callbacks execute first (so extensions can generate sources), then the
+	/// solution is built, then leftover projects not in the solution are built
+	/// without project-reference rebuilds, then AfterBuild hooks run.
 	/// </summary>
 	[TaskName("Build")]
 	[IsDependentOn(typeof(ResolveVersion))]
 	[IsDependentOn(typeof(CleanArtefacts))]
-	public class BuildProjects : BuildTask
+	public class BuildProjects : AsyncBuildTask
 	{
 		public BuildProjects(BuildServices services) : base(services) { }
 
 		/// <inheritdoc />
-		protected override void RunCore(BuildContext context)
+		protected override async Task RunCoreAsync(BuildContext context)
 		{
-			void BuildAvailableProjects(IEnumerable<BuildProject> projects)
+			var projects = context.GetProjectsInBuildOrder();
+			var syncHooks = Services.GetHooks<IBuildHook>().ToList();
+			var asyncHooks = Services.GetHooks<IAsyncBuildHook>().ToList();
+
+			await RunBeforeBuildHooksAsync(context, projects, syncHooks, asyncHooks);
+
+			bool solutionBuilt = context.TryBuildSolution();
+
+			foreach (var project in projects)
 			{
-				var hooks = Services.GetHooks<IBuildHook>();
-
-				foreach (var project in projects)
+				if (!solutionBuilt || !context.IsProjectInSolution(project))
 				{
-					foreach (var hook in hooks)
-					{
-						hook.BeforeBuild(context, project);
-					}
+					context.Information(
+						"Building {0} {1}",
+						project.BuildType,
+						project.Name);
 
-					context.BuildProject(project);
-
-					foreach (var hook in hooks)
-					{
-						hook.AfterBuild(context, project);
-					}
-
-					project.MarkAsBuilt();
+					context.BuildProject(
+						project,
+						noRestore: solutionBuilt,
+						noDependencies: solutionBuilt);
 				}
+
+				project.MarkAsBuilt();
 			}
 
-			BuildAvailableProjects(context.Projects[BuildType.Library]);
-			BuildAvailableProjects(context.Projects[BuildType.Application]);
-			BuildAvailableProjects(context.Projects[BuildType.Test]);
-			BuildAvailableProjects(context.Projects[BuildType.Data]);
-			BuildAvailableProjects(context.Projects[BuildType.Content]);
+			await RunAfterBuildHooksAsync(context, projects, syncHooks, asyncHooks);
+		}
+
+		static async Task RunBeforeBuildHooksAsync(
+			BuildContext context,
+			IReadOnlyList<BuildProject> projects,
+			IReadOnlyCollection<IBuildHook> syncHooks,
+			IReadOnlyCollection<IAsyncBuildHook> asyncHooks)
+		{
+			foreach (var project in projects)
+			{
+				foreach (var hook in syncHooks)
+				{
+					hook.BeforeBuild(context, project);
+				}
+
+				foreach (var hook in asyncHooks)
+				{
+					await hook.BeforeBuildAsync(context, project);
+				}
+			}
+		}
+
+		static async Task RunAfterBuildHooksAsync(
+			BuildContext context,
+			IReadOnlyList<BuildProject> projects,
+			IReadOnlyCollection<IBuildHook> syncHooks,
+			IReadOnlyCollection<IAsyncBuildHook> asyncHooks)
+		{
+			foreach (var project in projects)
+			{
+				foreach (var hook in syncHooks)
+				{
+					hook.AfterBuild(context, project);
+				}
+
+				foreach (var hook in asyncHooks)
+				{
+					await hook.AfterBuildAsync(context, project);
+				}
+			}
 		}
 	}
 }

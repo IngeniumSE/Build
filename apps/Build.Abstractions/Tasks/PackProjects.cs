@@ -8,8 +8,10 @@ namespace Build.Tasks
 
 	/// <summary>
 	/// Packs any available apps and libraries.
+	/// Depends on Build so pack can pass <c>--no-build</c> and reuse outputs.
 	/// </summary>
 	[TaskName("Pack")]
+	[IsDependentOn(typeof(BuildProjects))]
 	public class PackProjects : BuildTask
 	{
 		public PackProjects(BuildServices services) : base(services) { }

@@ -22,6 +22,40 @@ namespace Build
 	public static class TestHelpers
 	{
 		/// <summary>
+		/// Runs tests for every SDK test project in the solution without rebuilding.
+		/// </summary>
+		/// <param name="context">The build context.</param>
+		public static void TestSolution(this BuildContext context)
+		{
+			string coverletRunSettingsFile = GetCoverletRunSettingsPath(context);
+
+			var settings = new DotNetTestSettings
+			{
+				NoBuild = true,
+				NoRestore = true,
+				Configuration = context.Configuration,
+				ResultsDirectory = context.TestResultsPath,
+				Loggers = new[]
+				{
+					"trx"
+				},
+				ArgumentCustomization = args =>
+				{
+					args.Append("--collect:\"XPlat Code Coverage\"");
+					args.Append($"--settings {coverletRunSettingsFile}");
+					if (context.SolutionPath is not null)
+					{
+						args.Append($"/p:SolutionDir={context.SolutionPath.FullPath}");
+					}
+
+					return args;
+				}
+			};
+
+			context.DotNetTest(context.SolutionPath.FullPath, settings);
+		}
+
+		/// <summary>
 		/// Tests the target project.
 		/// </summary>
 		/// <param name="context">The build context.</param>
@@ -32,12 +66,14 @@ namespace Build
 		{
 			string name = project.ProjectFilePath.GetFilenameWithoutExtension().Segments.Last();
 			string resultsFile = $"{name}.xml";
-			string coverletFile = $"{name}-coverage";
-			string coverletRunSettingsFile = FilePath.FromString("./coverlet.runsettings").MakeAbsolute(context.BuildPath).FullPath;
+			string coverletRunSettingsFile = GetCoverletRunSettingsPath(context);
 
 			if (project.BuildEngine == BuildEngine.MSBuild)
 			{
-				context.BuildProject(project);
+				if (!project.HasBuilt)
+				{
+					context.BuildProject(project);
+				}
 
 				resultsFile = FilePath.FromString($"./{resultsFile}").MakeAbsolute(context.TestResultsPath).FullPath;
 
@@ -55,11 +91,11 @@ namespace Build
 				foreach (string framework in project.TargetFrameworks)
 				{
 					resultsFile = $"{name}-{framework}.xml";
-					coverletFile = $"{name}-{framework}-coverage";
 
 					var settings = new DotNetTestSettings
 					{
 						NoBuild = project.HasBuilt,
+						NoRestore = project.HasBuilt,
 						Configuration = context.Configuration,
 						Framework = framework,
 						ResultsDirectory = context.TestResultsPath,
@@ -71,7 +107,11 @@ namespace Build
 						{
 							args.Append("--collect:\"XPlat Code Coverage\"");
 							args.Append($"--settings {coverletRunSettingsFile}");
-							args.Append($"/p:SolutionDir={context.SolutionPath.FullPath}");
+							if (context.SolutionPath is not null)
+							{
+								args.Append($"/p:SolutionDir={context.SolutionPath.FullPath}");
+							}
+
 							return args;
 						}
 					};
@@ -80,6 +120,9 @@ namespace Build
 				}
 			}
 		}
+
+		static string GetCoverletRunSettingsPath(BuildContext context)
+			=> FilePath.FromString("./coverlet.runsettings").MakeAbsolute(context.BuildPath).FullPath;
 
 		static DirectoryPath? GetTestAdapterLocation(BuildContext context, BuildProject project)
 		{

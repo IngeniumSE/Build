@@ -8,18 +8,23 @@ namespace Build
 
 	/// <summary>
 	/// Defines the required contract for implementing a build hook.
+	/// BeforeBuild runs for every project before the solution-level compile so
+	/// extensions can generate sources. AfterBuild runs after compile outputs
+	/// exist (including leftover projects not in the solution).
 	/// </summary>
 	public interface IBuildHook : ITaskHook
 	{
 		/// <summary>
-		/// Executes before the build starts.
+		/// Executes before the build starts for the given project.
+		/// Invoked before the solution-level compile.
 		/// </summary>
 		/// <param name="context">The build context.</param>
 		/// <param name="project">The build project.</param>
 		void BeforeBuild(BuildContext context, BuildProject project);
 
 		/// <summary>
-		/// Executes after the build completes.
+		/// Executes after the build completes for the given project.
+		/// Invoked after the solution-level compile and any leftover project builds.
 		/// </summary>
 		/// <param name="context">The build context.</param>
 		/// <param name="project">The build project.</param>
@@ -28,18 +33,22 @@ namespace Build
 
 	/// <summary>
 	/// Defines the required contract for implementing an asynchronous build hook.
+	/// Hook phasing matches <see cref="IBuildHook"/>: all BeforeBuild callbacks
+	/// run before compile, all AfterBuild callbacks run after outputs exist.
 	/// </summary>
 	public interface IAsyncBuildHook : ITaskHook
 	{
 		/// <summary>
-		/// Executes before the build starts.
+		/// Executes before the build starts for the given project.
+		/// Invoked before the solution-level compile.
 		/// </summary>
 		/// <param name="context">The build context.</param>
 		/// <param name="project">The build project.</param>
 		Task BeforeBuildAsync(BuildContext context, BuildProject project);
 
 		/// <summary>
-		/// Executes after the build completes.
+		/// Executes after the build completes for the given project.
+		/// Invoked after the solution-level compile and any leftover project builds.
 		/// </summary>
 		/// <param name="context">The build context.</param>
 		/// <param name="project">The build project.</param>

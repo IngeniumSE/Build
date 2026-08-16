@@ -61,7 +61,8 @@ namespace Build
 					},
 					Configuration = context.Configuration,
 					OutputDirectory = context.ArtefactsPath,
-					NoBuild = project.HasBuilt
+					NoBuild = project.HasBuilt,
+					NoRestore = project.HasBuilt
 				});
 			}
 		}
