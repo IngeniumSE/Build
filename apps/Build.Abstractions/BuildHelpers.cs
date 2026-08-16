@@ -12,12 +12,11 @@ namespace Build
 	using Cake.Common.IO;
 	using Cake.Common.Tools.DotNet;
 	using Cake.Common.Tools.DotNet.Build;
+	using Cake.Common.Tools.DotNet.MSBuild;
 	using Cake.Common.Tools.DotNet.Publish;
-	using Cake.Common.Tools.DotNet.Test;
 	using Cake.Common.Tools.MSBuild;
 	using Cake.Common.Tools.NuGet;
 	using Cake.Common.Tools.NuGet.Restore;
-	using Cake.Common.Tools.VSTest;
 	using Cake.Common.Xml;
 	using Cake.Core;
 	using Cake.Core.IO;
@@ -38,35 +37,44 @@ namespace Build
 		};
 
 		/// <summary>
-		/// Builds the target project.
+		/// Builds or publishes the target project.
+		/// When <paramref name="publish"/> is set and the project has already been
+		/// built (for example by a solution-level compile), publish reuses those
+		/// outputs instead of rebuilding project references.
 		/// </summary>
 		/// <param name="context">The build context.</param>
 		/// <param name="project">The project to build.</param>
 		/// <param name="publish">States whether to publish the output.</param>
 		/// <param name="outputPath">The output path for publishing.</param>
+		/// <param name="noRestore">Skip restore when outputs are already restored.</param>
+		/// <param name="noDependencies">Skip building project references.</param>
 		public static void BuildProject(
 			this BuildContext context,
 			BuildProject project,
 			bool publish = false,
-			DirectoryPath? outputPath = default)
+			DirectoryPath? outputPath = default,
+			bool noRestore = false,
+			bool noDependencies = false)
 		{
 			context = context ?? throw new ArgumentNullException(nameof(context));
 			project = project ?? throw new ArgumentNullException(nameof(project));
 
+			bool reuseOutputs = project.HasBuilt || noDependencies;
+
 			if (project.BuildEngine == BuildEngine.MSBuild)
 			{
-				// MA - Force a NuGet restore
-				context.NuGetRestore(project.ProjectFilePath, new NuGetRestoreSettings());
+				if (!noRestore)
+				{
+					context.NuGetRestore(project.ProjectFilePath, new NuGetRestoreSettings());
+				}
 
 				var settings = new MSBuildSettings()
 				{
 					Configuration = context.Configuration,
+					MaxCpuCount = 0,
 					ArgumentCustomization = args =>
 					{
-						if (context.Version is not null)
-						{
-							args.Append($"/p:SemVer={context.Version}");
-						}
+						SolutionHelpers.ApplyCommonProperties(args, context, noDependencies || reuseOutputs);
 
 						if (publish && outputPath is not null)
 						{
@@ -80,11 +88,6 @@ namespace Build
 							}
 						}
 
-						if (context.SolutionPath is not null)
-						{
-							args.Append($"/p:SolutionDir={context.SolutionPath.FullPath}");
-						}
-
 						return args;
 					}
 				};
@@ -96,60 +99,59 @@ namespace Build
 
 				context.MSBuild(project.ProjectFilePath.FullPath, settings);
 			}
-			else
+			else if (publish && outputPath is not null)
 			{
 				foreach (string targetFramework in project.TargetFrameworks)
 				{
-					if (publish && outputPath is not null)
+					var settings = new DotNetPublishSettings()
 					{
-						var settings = new DotNetPublishSettings()
-						{
-							Configuration = context.Configuration,
-							ArgumentCustomization = args =>
-							{
-								if (context.Version is not null)
-								{
-									args.Append($"/p:SemVer={context.Version}");
-								}
+						Configuration = context.Configuration,
+						Framework = targetFramework,
+						OutputDirectory = outputPath,
+						NoBuild = reuseOutputs,
+						NoRestore = noRestore || reuseOutputs,
+						NoDependencies = noDependencies || reuseOutputs,
+						ArgumentCustomization = args => SolutionHelpers.ApplyCommonProperties(args, context, noDependencies || reuseOutputs)
+					};
 
-								if (context.SolutionPath is not null)
-								{
-									args.Append($"/p:SolutionDir={context.SolutionPath.FullPath}");
-								}
-
-								return args;
-							},
-							Framework = targetFramework
-						};
-
-						context.DotNetPublish(project.ProjectFilePath.FullPath, settings);
-					}
-					else
-					{
-						var settings = new DotNetBuildSettings()
-						{
-							Configuration = context.Configuration,
-							ArgumentCustomization = args =>
-							{
-								if (context.Version is not null)
-								{
-									args.Append($"/p:SemVer={context.Version}");
-								}
-
-								if (context.SolutionPath is not null)
-								{
-									args.Append($"/p:SolutionDir={context.SolutionPath.FullPath}");
-								}
-
-								return args;
-							},
-							Framework = targetFramework
-						};
-
-						context.DotNetBuild(project.ProjectFilePath.FullPath, settings);
-					}
+					context.DotNetPublish(project.ProjectFilePath.FullPath, settings);
 				}
 			}
+			else
+			{
+				var settings = new DotNetBuildSettings()
+				{
+					Configuration = context.Configuration,
+					NoRestore = noRestore,
+					NoDependencies = noDependencies,
+					MSBuildSettings = new DotNetMSBuildSettings
+					{
+						MaxCpuCount = 0
+					},
+					ArgumentCustomization = args => SolutionHelpers.ApplyCommonProperties(args, context, noDependencies)
+				};
+
+				context.DotNetBuild(project.ProjectFilePath.FullPath, settings);
+			}
+		}
+
+		/// <summary>
+		/// Gets discovered projects in the conventional build order:
+		/// libraries, applications, tests, data, then content.
+		/// </summary>
+		/// <param name="context">The build context.</param>
+		/// <returns>The ordered project list.</returns>
+		public static IReadOnlyList<BuildProject> GetProjectsInBuildOrder(this BuildContext context)
+		{
+			context = context ?? throw new ArgumentNullException(nameof(context));
+
+			var projects = new List<BuildProject>();
+			projects.AddRange(context.Projects[BuildType.Library]);
+			projects.AddRange(context.Projects[BuildType.Application]);
+			projects.AddRange(context.Projects[BuildType.Test]);
+			projects.AddRange(context.Projects[BuildType.Data]);
+			projects.AddRange(context.Projects[BuildType.Content]);
+			return projects;
 		}
 
 		/// <summary>

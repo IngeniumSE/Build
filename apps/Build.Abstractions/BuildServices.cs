@@ -4,7 +4,9 @@
 
 namespace Build
 {
+	using System;
 	using System.Collections.Generic;
+	using System.Linq;
 
 	using Microsoft.Extensions.DependencyInjection;
 
@@ -13,26 +15,26 @@ namespace Build
 	/// </summary>
 	public class BuildServices
 	{
-		readonly IServiceScopeFactory _serviceScopeFactory;
+		readonly IServiceProvider _services;
 
 		/// <summary>
 		/// Initialises a new instance of <see cref="BuildServices"/>
 		/// </summary>
-		/// <param name="hooks">The service scope factory.</param>
-		public BuildServices(IServiceScopeFactory serviceScopeFactory)
+		/// <param name="services">The root service provider.</param>
+		public BuildServices(IServiceProvider services)
 		{
-			_serviceScopeFactory = serviceScopeFactory;
+			_services = services;
 		}
 
 		/// <summary>
-		/// Gets the avilable hooks.
+		/// Gets the available hooks of the requested type.
+		/// Hooks are discovered from assemblies that reference this build
+		/// system and registered as <see cref="ITaskHook"/> implementations.
 		/// </summary>
 		/// <typeparam name="THook">The hook type.</typeparam>
 		/// <returns>The set of hooks.</returns>
 		public IEnumerable<THook> GetHooks<THook>()
 			where THook : ITaskHook
-		{
-			yield break;
-		}
+			=> _services.GetServices<ITaskHook>().OfType<THook>();
 	}
 }
